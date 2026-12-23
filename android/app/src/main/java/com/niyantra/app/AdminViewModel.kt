@@ -74,9 +74,6 @@ class AdminViewModel(app: Application) : AndroidViewModel(app) {
         list.apps = blocked
     }
 
-    /** For emergencies: works during a lock and without the box. */
-    fun unlockPhone() { if (signedIn) lock.end() }
-
     fun blockShorts(on: Boolean) {
         if (!signedIn || locked) return
         shorts = on
