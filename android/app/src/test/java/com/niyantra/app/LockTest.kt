@@ -17,6 +17,13 @@ class LockTest {
 
     @Test fun restartIsNoticedWithoutBootCount() = assertEquals(hour - 5_000, lockRemaining(hour, 10_000, 0, 5_000, 0))
 
+    @Test fun liveTimer() {
+        assertEquals("1:42:07", timerText((102 * 60 + 7) * 1000L))
+        assertEquals("12:00:00", timerText(12 * hour))
+        assertEquals("59:59", timerText(3_599_000))
+        assertEquals("00:05", timerText(4_100))
+    }
+
     @Test fun timeText() {
         assertEquals("1h 42m", timeLeft(102 * 60_000L))
         assertEquals("8h 00m", timeLeft(8 * hour))

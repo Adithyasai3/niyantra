@@ -49,7 +49,7 @@ class BoxViewModel(app: Application) : AndroidViewModel(app), BoxLink.Listener {
 
     /** [awayFromBox] is ignored while the box is connected: then the phone is clearly near it. */
     fun lock(minutes: Int, awayFromBox: Boolean) {
-        if (!paired || minutes !in LOCK_CHOICES) return
+        if (!paired || minutes !in 1..MAX_LOCK_MINUTES) return
         lock.start(minutes * 60_000L, awayFromBox && !ready)
         note = if (lock.away) "Away lock" else "To unlock early, press UNLOCK on the box"
         tick()
@@ -175,6 +175,7 @@ class BoxViewModel(app: Application) : AndroidViewModel(app), BoxLink.Listener {
         val WAIT_CHOICES = listOfNotNull(30.takeIf { BuildConfig.DEBUG }, 60, 120, 300, 600, 900, 1800)
 
         /** Lock lengths in minutes. 2 minutes is for testing and demos only. */
+        const val MAX_LOCK_MINUTES = 12 * 60
         val LOCK_CHOICES = listOfNotNull(2.takeIf { BuildConfig.DEBUG }, 30, 60, 120, 180, 480)
     }
 }

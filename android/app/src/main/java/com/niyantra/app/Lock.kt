@@ -20,6 +20,13 @@ fun timeLeft(ms: Long): String {
     return if (min >= 60) "${min / 60}h ${"%02d".format(min % 60)}m" else "${min}m"
 }
 
+/** Live timer: "1:42:07", or "42:07" under an hour. */
+fun timerText(ms: Long): String {
+    val s = (ms + 999) / 1000
+    val minSec = "%02d:%02d".format(s / 60 % 60, s % 60)
+    return if (s >= 3600) "${s / 3600}:$minSec" else minSec
+}
+
 /** The one place that knows whether the phone is locked and for how long. */
 class Lock(context: Context) {
     val prefs = context.getSharedPreferences("niyantra", Context.MODE_PRIVATE)

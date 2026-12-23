@@ -107,7 +107,7 @@ private fun Screen(
         Column {
             Text(
                 if (keepOn) "%02d:%02d".format(m.remainingSec / 60, m.remainingSec % 60)
-                else if (m.locked) timeLeft(m.lockLeftMs) else "Unlocked",
+                else if (m.locked) timerText(m.lockLeftMs) else "Unlocked",
                 style = MaterialTheme.typography.displayLarge,
                 color = MaterialTheme.colorScheme.primary,
             )
