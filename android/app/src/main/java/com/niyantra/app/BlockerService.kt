@@ -3,7 +3,12 @@ package com.niyantra.app
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.PixelFormat
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
 import androidx.compose.runtime.getValue
@@ -30,6 +35,9 @@ class BlockerService : AccessibilityService() {
         serviceInfo = serviceInfo.apply { packageNames = watched.toTypedArray() }
     }
 
+    private val handler = Handler(Looper.getMainLooper())
+    private val windows by lazy { getSystemService(WindowManager::class.java) }
+    private var cover: View? = null
     private var lastAction = 0L
     private var backPresses = 0
 
@@ -38,19 +46,17 @@ class BlockerService : AccessibilityService() {
         val sinceLast = SystemClock.elapsedRealtime() - lastAction
         if (sinceLast < 700) return // give the last action time to finish
 
-        // Apps still send events just after closing, so check what is really on screen
+        // A blocked app is opening: act now, before it has drawn anything
+        val opening = event.packageName?.toString()
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && opening in apps) {
+            return close(opening!!)
+        }
+
+        // Apps still send other events just after closing, so check what is really on screen
         val root = rootInActiveWindow ?: return
         val app = root.packageName?.toString() ?: return
         when {
-            app in apps -> {
-                acted()
-                performGlobalAction(GLOBAL_ACTION_HOME)
-                startActivity(
-                    Intent(this, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        .putExtra(MainActivity.BLOCKED_APP, list.label(app)),
-                )
-            }
+            app in apps -> close(app)
             app == YOUTUBE && shortsBlocked -> {
                 val shorts = SHORTS_IDS.any { id ->
                     root.findAccessibilityNodeInfosByViewId("$YOUTUBE:id/$id").any { it.isVisibleToUser }
@@ -65,6 +71,39 @@ class BlockerService : AccessibilityService() {
         }
     }
 
+    private fun close(app: String) {
+        acted()
+        cover()
+        performGlobalAction(GLOBAL_ACTION_HOME)
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                .putExtra(MainActivity.BLOCKED_APP, list.label(app)),
+        )
+    }
+
+    /** Hides the blocked app behind a plain screen while it closes. */
+    private fun cover() {
+        handler.removeCallbacks(uncover)
+        if (cover == null) {
+            val view = View(this).apply { setBackgroundColor(0xFF0B1326.toInt()) }
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.OPAQUE,
+            )
+            if (runCatching { windows.addView(view, params) }.isSuccess) cover = view
+        }
+        handler.postDelayed(uncover, 900)
+    }
+
+    private val uncover = Runnable {
+        cover?.let { view -> runCatching { windows.removeViewImmediate(view) } }
+        cover = null
+    }
+
     private fun acted() { lastAction = SystemClock.elapsedRealtime() }
 
     override fun onServiceConnected() {
@@ -77,6 +116,8 @@ class BlockerService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         running = false
+        handler.removeCallbacks(uncover)
+        uncover.run()
         list.prefs.unregisterOnSharedPreferenceChangeListener(onChange)
         return super.onUnbind(intent)
     }
