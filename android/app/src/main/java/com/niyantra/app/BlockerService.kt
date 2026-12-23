@@ -1,13 +1,14 @@
 package com.niyantra.app
 
 import android.accessibilityservice.AccessibilityService
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
-import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 /** Closes Instagram and YouTube Shorts while locked. blocker.xml limits it to those two apps. */
 class BlockerService : AccessibilityService() {
@@ -48,6 +49,13 @@ class BlockerService : AccessibilityService() {
 
     private fun acted() { lastAction = SystemClock.elapsedRealtime() }
 
+    override fun onServiceConnected() { running = true }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        running = false
+        return super.onUnbind(intent)
+    }
+
     override fun onInterrupt() = Unit
 
     companion object {
@@ -57,10 +65,8 @@ class BlockerService : AccessibilityService() {
         // Checked on YouTube 21.51. Update these if YouTube renames them.
         private val SHORTS_IDS = listOf("reel_watch_fragment_root", "reel_recycler")
 
-        fun isOn(context: Context): Boolean {
-            val me = ComponentName(context, BlockerService::class.java)
-            return Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-                .orEmpty().split(':').any { ComponentName.unflattenFromString(it) == me }
-        }
+        /** True while Android has the service running. The screen updates as soon as it changes. */
+        var running by mutableStateOf(false)
+            private set
     }
 }

@@ -31,7 +31,6 @@ private val colors = darkColorScheme(
 class MainActivity : ComponentActivity() {
     private val model: BoxViewModel by viewModels()
     private var allowed by mutableStateOf(false)
-    private var blocking by mutableStateOf(false)
 
     private val permissions =
         if (Build.VERSION.SDK_INT >= 31) arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
@@ -41,7 +40,6 @@ class MainActivity : ComponentActivity() {
     private fun check() {
         allowed = permissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
         if (allowed) model.start()
-        blocking = BlockerService.isOn(this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,7 +49,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = colors) {
                 Surface(Modifier.fillMaxSize()) { 
-                    Screen(model, allowed, blocking, { ask.launch(permissions) }) {
+                    Screen(model, allowed, BlockerService.running, { ask.launch(permissions) }) {
                         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     }
                 }
