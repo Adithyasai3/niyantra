@@ -1,9 +1,11 @@
 package com.niyantra.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -29,6 +31,7 @@ private val colors = darkColorScheme(
 class MainActivity : ComponentActivity() {
     private val model: BoxViewModel by viewModels()
     private var allowed by mutableStateOf(false)
+    private var blocking by mutableStateOf(false)
 
     private val permissions =
         if (Build.VERSION.SDK_INT >= 31) arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
@@ -38,23 +41,39 @@ class MainActivity : ComponentActivity() {
     private fun check() {
         allowed = permissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
         if (allowed) model.start()
+        blocking = BlockerService.isOn(this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) showBlocked(intent)
         setContent {
             MaterialTheme(colorScheme = colors) {
-                Surface(Modifier.fillMaxSize()) { Screen(model, allowed) { ask.launch(permissions) } }
+                Surface(Modifier.fillMaxSize()) { 
+                    Screen(model, allowed, blocking, { ask.launch(permissions) }) {
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    }
+                }
             }
         }
     }
 
     override fun onResume() { super.onResume(); check() }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); showBlocked(intent) }
+
+    private fun showBlocked(intent: Intent) {
+        intent.getStringExtra(BLOCKED_APP)?.let(model::onBlocked)
+    }
+
+    companion object { const val BLOCKED_APP = "blockedApp" }
 }
 
 @Composable
-private fun Screen(m: BoxViewModel, allowed: Boolean, askPermission: () -> Unit) {
+private fun Screen(
+    m: BoxViewModel, allowed: Boolean, blocking: Boolean, askPermission: () -> Unit, openAccessibility: () -> Unit,
+) {
     LaunchedEffect(Unit) { while (true) { m.tick(); delay(250) } }
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -80,6 +99,15 @@ private fun Screen(m: BoxViewModel, allowed: Boolean, askPermission: () -> Unit)
         Info("Box", m.linkStatus)
         Info("Paired", if (m.paired) "Yes" else "No")
         m.signal?.let { Info("Signal", "$it dBm, ${if (it >= UnlockSession.MIN_RSSI) "beside the box" else "too far"}") }
+        Info("Blocking", if (blocking) "Instagram and YouTube Shorts" else "Off")
+        if (!blocking) {
+            Text(
+                "Turn on \"Niyantra blocking\" in Accessibility. It lets Niyantra see when Instagram or Shorts " +
+                    "is open so it can close them. It only looks at Instagram and YouTube, and nothing leaves your phone.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(openAccessibility, Modifier.fillMaxWidth()) { Text("Open Accessibility settings") }
+        }
         HorizontalDivider()
         if (m.paired) Button(m::lock, Modifier.fillMaxWidth(), enabled = !m.locked) { Text("Lock now") }
         OutlinedButton(m::startPairing, Modifier.fillMaxWidth(), enabled = !m.locked) {

@@ -48,6 +48,10 @@ class BoxViewModel(app: Application) : AndroidViewModel(app), BoxLink.Listener {
         sendStatus()
     }
 
+    fun onBlocked(app: String) {
+        if (locked && !waiting) note = "$app is locked. Go to the box and press UNLOCK"
+    }
+
     fun useShortWait(on: Boolean) {
         if (waiting || !BuildConfig.DEBUG) return
         shortWait = on
