@@ -122,6 +122,11 @@ private fun Screen(
         Info("Blocking", if (blocking) "On" else "Off")
         if (!blocking) {
             Text(
+                if (m.locked) "Your apps are NOT being blocked. Turn \"Niyantra blocking\" off and on again."
+                else "You can lock the phone once blocking is on.",
+                color = MaterialTheme.colorScheme.error,
+            )
+            Text(
                 "Turn on \"Niyantra blocking\" in Accessibility. It lets Niyantra see when a blocked app " +
                     "is open so it can close it. It only looks at the apps chosen in Admin, and nothing leaves your phone.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -135,7 +140,9 @@ private fun Screen(
                 OutlinedButton(m::cancelAwayWait, Modifier.fillMaxWidth()) { Text("Stay locked") }
             } else OutlinedButton(m::startAwayWait, Modifier.fillMaxWidth()) { Text("Unlock early") }
         }
-        if (m.paired) { if (!m.locked) Button({ askNotifications(); choosingLock = true }, Modifier.fillMaxWidth()) { Text("Lock now") } }
+        if (m.paired) { if (!m.locked) Button(
+            { askNotifications(); choosingLock = true }, Modifier.fillMaxWidth(), enabled = blocking,
+        ) { Text("Lock now") } }
         else OutlinedButton(m::startPairing, Modifier.fillMaxWidth()) { Text("Pair with box") }
         OutlinedButton(openAdmin, Modifier.fillMaxWidth()) { Text("Admin") }
     }

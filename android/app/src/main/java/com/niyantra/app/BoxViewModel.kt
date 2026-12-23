@@ -37,6 +37,7 @@ class BoxViewModel(app: Application) : AndroidViewModel(app), BoxLink.Listener {
     fun start() {
         if (started) return
         started = true
+        LockService.startIfLocked(getApplication())
         if (paired) link.connect(prefs.getString("boxId", null))
     }
 
@@ -49,8 +50,9 @@ class BoxViewModel(app: Application) : AndroidViewModel(app), BoxLink.Listener {
 
     /** [awayFromBox] is ignored while the box is connected: then the phone is clearly near it. */
     fun lock(minutes: Int, awayFromBox: Boolean) {
-        if (!paired || minutes !in 1..MAX_LOCK_MINUTES) return
+        if (!paired || !BlockerService.running || minutes !in 1..MAX_LOCK_MINUTES) return
         lock.start(minutes * 60_000L, awayFromBox && !ready)
+        LockService.startIfLocked(getApplication())
         note = if (lock.away) "Away lock" else "To unlock early, press UNLOCK on the box"
         tick()
     }

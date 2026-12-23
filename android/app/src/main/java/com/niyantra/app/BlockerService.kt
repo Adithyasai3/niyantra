@@ -1,14 +1,8 @@
 package com.niyantra.app
 
 import android.accessibilityservice.AccessibilityService
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Intent
 import android.content.SharedPreferences
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
@@ -20,44 +14,12 @@ import androidx.compose.runtime.setValue
 class BlockerService : AccessibilityService() {
     private lateinit var list: BlockList
     private lateinit var lock: Lock
-    private val handler = Handler(Looper.getMainLooper())
     private var apps = emptySet<String>()
     private var shortsBlocked = false
 
     // Kept in a field because Android only holds a weak reference to it
     private val onChange = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == BlockList.APPS || key == BlockList.SHORTS) loadList()
-        if (key == Lock.REMAINING) schedule()
-    }
-
-    /** Saves the time left every minute, and tells the user when the lock is over. */
-    private val minute = Runnable {
-        if (lock.active) lock.checkpoint()
-        else if (lock.exists) {
-            lock.end()
-            notifyOver()
-        }
-        schedule()
-    }
-
-    private fun schedule() {
-        handler.removeCallbacks(minute)
-        if (lock.exists) handler.postDelayed(minute, (lock.remainingMs() + 200).coerceAtMost(60_000))
-    }
-
-    private fun notifyOver() {
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
-            NotificationChannel("lock", "Lock finished", NotificationManager.IMPORTANCE_DEFAULT),
-        )
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
-        )
-        manager.notify(
-            1,
-            Notification.Builder(this, "lock").setSmallIcon(R.drawable.ic_notification).setAutoCancel(true)
-                .setContentTitle("Lock finished").setContentText("Your apps are open again.").setContentIntent(open).build(),
-        )
     }
 
     private fun loadList() {
@@ -109,14 +71,12 @@ class BlockerService : AccessibilityService() {
         list = BlockList(this)
         lock = Lock(this)
         loadList()
-        schedule()
         list.prefs.registerOnSharedPreferenceChangeListener(onChange)
         running = true
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         running = false
-        handler.removeCallbacks(minute)
         list.prefs.unregisterOnSharedPreferenceChangeListener(onChange)
         return super.onUnbind(intent)
     }
