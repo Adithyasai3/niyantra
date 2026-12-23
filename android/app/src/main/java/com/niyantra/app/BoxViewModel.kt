@@ -24,7 +24,7 @@ class BoxViewModel(app: Application) : AndroidViewModel(app), BoxLink.Listener {
     var remainingSec by mutableStateOf(0L); private set
     var signal by mutableStateOf<Int?>(null); private set
     var note by mutableStateOf(""); private set
-    var shortWait by mutableStateOf(BuildConfig.DEBUG); private set
+    var waitSec by mutableStateOf(prefs.getInt("waitSec", 300)); private set
 
     /** Called once Bluetooth permission is granted. */
     fun start() {
@@ -52,10 +52,11 @@ class BoxViewModel(app: Application) : AndroidViewModel(app), BoxLink.Listener {
         if (locked && !waiting) note = "$app is locked. Go to the box and press UNLOCK"
     }
 
-    fun useShortWait(on: Boolean) {
-        if (waiting || !BuildConfig.DEBUG) return
-        shortWait = on
-        if (locked) newSession()
+    /** Admin setting. Refused while locked, otherwise shortening the wait would be a way out. */
+    fun changeWait(seconds: Int) {
+        if (locked || seconds !in WAIT_CHOICES) return
+        waitSec = seconds
+        prefs.edit().putInt("waitSec", seconds).apply()
     }
 
     fun tick() {
@@ -65,7 +66,7 @@ class BoxViewModel(app: Application) : AndroidViewModel(app), BoxLink.Listener {
     private fun newSession() {
         val secret = prefs.getString("secret", null) ?: return
         session = UnlockSession(
-            secret, if (shortWait) 30_000 else 300_000, SystemClock::elapsedRealtime,
+            secret, waitSec * 1000L, SystemClock::elapsedRealtime,
             { ByteArray(16).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) } }, link::send,
         )
         waiting = false
@@ -128,4 +129,9 @@ class BoxViewModel(app: Application) : AndroidViewModel(app), BoxLink.Listener {
     }
 
     override fun onCleared() = link.close()
+
+    companion object {
+        /** Seconds to wait beside the box. 30 s is for testing and demos only. */
+        val WAIT_CHOICES = listOfNotNull(30.takeIf { BuildConfig.DEBUG }, 60, 120, 300, 600, 900, 1800)
+    }
 }

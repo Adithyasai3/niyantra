@@ -113,9 +113,21 @@ private fun Screen(
         OutlinedButton(m::startPairing, Modifier.fillMaxWidth(), enabled = !m.locked) {
             Text(if (m.paired) "Pair a different box" else "Pair with box")
         }
-        if (BuildConfig.DEBUG) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Test mode: wait 30 seconds instead of 5 minutes", Modifier.weight(1f))
-            Switch(m.shortWait, m::useShortWait, enabled = !m.waiting)
+        HorizontalDivider()
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Admin settings", style = MaterialTheme.typography.titleMedium)
+            Text(
+                if (m.locked) "Unlock with the box to change these." else "How long to wait beside the box to unlock",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BoxViewModel.WAIT_CHOICES.forEach { sec ->
+                    FilterChip(
+                        selected = m.waitSec == sec, onClick = { m.changeWait(sec) }, enabled = !m.locked,
+                        label = { Text(if (sec < 60) "$sec s (test)" else "${sec / 60} min") },
+                    )
+                }
+            }
         }
     }
 }
