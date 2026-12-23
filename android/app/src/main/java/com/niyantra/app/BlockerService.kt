@@ -5,7 +5,9 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.PixelFormat
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.View
 import android.view.WindowManager
@@ -19,12 +21,13 @@ import androidx.compose.runtime.setValue
 class BlockerService : AccessibilityService() {
     private lateinit var list: BlockList
     private lateinit var lock: Lock
-    private var apps = emptySet<String>()
+    @Volatile private var apps = emptySet<String>()
     private var shortsBlocked = false
 
     // Kept in a field because Android only holds a weak reference to it
     private val onChange = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == BlockList.APPS || key == BlockList.SHORTS) loadList()
+        if (key == Lock.REMAINING) startWatch()
     }
 
     private fun loadList() {
@@ -37,6 +40,8 @@ class BlockerService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val windows by lazy { getSystemService(WindowManager::class.java) }
+    private val power by lazy { getSystemService(PowerManager::class.java) }
+    private var watcher: Handler? = null
     private var cover: View? = null
     private var lastAction = 0L
     private var backPresses = 0
@@ -52,12 +57,11 @@ class BlockerService : AccessibilityService() {
             return close(opening!!)
         }
 
-        // Apps still send other events just after closing, so check what is really on screen
+        // Other events from blocked apps are left to [watch], so a busy app can't hold up this thread
+        if (opening != YOUTUBE || opening in apps) return
         val root = rootInActiveWindow ?: return
-        val app = root.packageName?.toString() ?: return
         when {
-            app in apps -> close(app)
-            app == YOUTUBE && shortsBlocked -> {
+            root.packageName?.toString() == YOUTUBE && shortsBlocked -> {
                 val shorts = SHORTS_IDS.any { id ->
                     root.findAccessibilityNodeInfosByViewId("$YOUTUBE:id/$id").any { it.isVisibleToUser }
                 }
@@ -69,6 +73,27 @@ class BlockerService : AccessibilityService() {
                 if (backPresses == 1) Toast.makeText(this, "Shorts is locked for ${timeLeft(lock.remainingMs())}", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    /**
+     * Checks which app is really on screen twice a second during a lock. Android's events alone are not enough:
+     * the phone can disconnect this service while a blocked app opens, and then no event ever comes.
+     * Runs on its own thread because the question can take seconds when the app on screen is busy.
+     */
+    private val watch = object : Runnable {
+        override fun run() {
+            if (!running || !lock.active) return
+            val app = if (power.isInteractive) rootInActiveWindow?.packageName?.toString() else null
+            if (app != null && app in apps) handler.post {
+                if (running && lock.active && SystemClock.elapsedRealtime() - lastAction >= 700) close(app)
+            }
+            watcher?.postDelayed(this, 500)
+        }
+    }
+
+    private fun startWatch() {
+        watcher?.removeCallbacks(watch)
+        watcher?.post(watch)
     }
 
     private fun close(app: String) {
@@ -112,10 +137,15 @@ class BlockerService : AccessibilityService() {
         loadList()
         list.prefs.registerOnSharedPreferenceChangeListener(onChange)
         running = true
+        watcher?.looper?.quitSafely()
+        watcher = Handler(HandlerThread("watch").apply { start() }.looper)
+        startWatch()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         running = false
+        watcher?.looper?.quitSafely()
+        watcher = null
         handler.removeCallbacks(uncover)
         uncover.run()
         list.prefs.unregisterOnSharedPreferenceChangeListener(onChange)
