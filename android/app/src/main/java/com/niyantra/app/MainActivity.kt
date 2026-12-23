@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
@@ -39,6 +40,8 @@ class MainActivity : ComponentActivity() {
         else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
     private val ask = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { check() }
 
+    private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
     private fun check() {
         allowed = permissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
         if (allowed) model.start()
@@ -50,18 +53,20 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) showBlocked(intent)
         setContent {
             MaterialTheme(colorScheme = colors) {
+                LaunchedEffect(Unit) { while (true) { model.tick(); delay(250) } }
                 Surface(Modifier.fillMaxSize()) { 
                     if (showAdmin) AdminScreen(admin, model) { showAdmin = false }
                     else Screen(
                         model, allowed, BlockerService.running, { ask.launch(permissions) },
                         { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, { showAdmin = true },
+                        { if (Build.VERSION.SDK_INT >= 33) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS) },
                     )
                 }
             }
         }
     }
 
-    override fun onStop() { super.onStop(); admin.signOut() }
+    override fun onStop() { super.onStop(); admin.signOut(); model.cancelAwayWait() }
 
     override fun onResume() { super.onResume(); check() }
 
@@ -79,9 +84,16 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Screen(
     m: BoxViewModel, allowed: Boolean, blocking: Boolean, askPermission: () -> Unit, openAccessibility: () -> Unit,
-    openAdmin: () -> Unit,
+    openAdmin: () -> Unit, askNotifications: () -> Unit,
 ) {
-    LaunchedEffect(Unit) { while (true) { m.tick(); delay(250) } }
+    var choosingLock by remember { mutableStateOf(false) }
+    if (choosingLock) LockDialog(m) { choosingLock = false }
+
+    // The screen turning off would stop an away wait and weaken Bluetooth
+    val view = LocalView.current
+    val keepOn = m.waiting || m.awayWaiting
+    DisposableEffect(keepOn) { view.keepScreenOn = keepOn; onDispose { view.keepScreenOn = false } }
+
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -94,11 +106,12 @@ private fun Screen(
         }
         Column {
             Text(
-                if (m.waiting) "%02d:%02d".format(m.remainingSec / 60, m.remainingSec % 60)
-                else if (m.locked) "Locked" else "Unlocked",
+                if (keepOn) "%02d:%02d".format(m.remainingSec / 60, m.remainingSec % 60)
+                else if (m.locked) timeLeft(m.lockLeftMs) else "Unlocked",
                 style = MaterialTheme.typography.displayLarge,
                 color = MaterialTheme.colorScheme.primary,
             )
+            if (m.locked && !keepOn) Text("left on this lock. It ends by itself.")
             if (m.waiting && m.remainingSec == 0L) Text("Press UNLOCK on the box again")
             else if (m.note.isNotEmpty()) Text(m.note)
         }
@@ -116,7 +129,13 @@ private fun Screen(
             Button(openAccessibility, Modifier.fillMaxWidth()) { Text("Open Accessibility settings") }
         }
         HorizontalDivider()
-        if (m.paired) Button(m::lock, Modifier.fillMaxWidth(), enabled = !m.locked) { Text("Lock now") }
+        if (m.away) {
+            if (m.awayWaiting) {
+                Button(m::finishAwayWait, Modifier.fillMaxWidth(), enabled = m.remainingSec == 0L) { Text("Unlock") }
+                OutlinedButton(m::cancelAwayWait, Modifier.fillMaxWidth()) { Text("Stay locked") }
+            } else OutlinedButton(m::startAwayWait, Modifier.fillMaxWidth()) { Text("Unlock early") }
+        }
+        if (m.paired) { if (!m.locked) Button({ askNotifications(); choosingLock = true }, Modifier.fillMaxWidth()) { Text("Lock now") } }
         else OutlinedButton(m::startPairing, Modifier.fillMaxWidth()) { Text("Pair with box") }
         OutlinedButton(openAdmin, Modifier.fillMaxWidth()) { Text("Admin") }
     }

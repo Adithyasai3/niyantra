@@ -70,8 +70,11 @@ private fun Controls(admin: AdminViewModel, box: BoxViewModel, changePin: () -> 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!canEdit) Text("The phone is locked. Unlock it with the box to change these.", color = MaterialTheme.colorScheme.primary)
-                Text("Wait beside the box", style = MaterialTheme.typography.titleMedium)
+                if (!canEdit) {
+                    Text("The phone is locked for ${timeLeft(box.lockLeftMs)}. Unlock it to change these settings.")
+                    Button(admin::unlockPhone, Modifier.fillMaxWidth()) { Text("Unlock phone now") }
+                }
+                Text("Wait before unlocking early", style = MaterialTheme.typography.titleMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     BoxViewModel.WAIT_CHOICES.forEach { sec ->
                         FilterChip(

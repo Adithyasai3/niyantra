@@ -1,7 +1,6 @@
 package com.niyantra.app
 
 import android.app.Application
-import android.content.Context
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -10,21 +9,29 @@ import androidx.lifecycle.AndroidViewModel
 import java.security.SecureRandom
 
 class BoxViewModel(app: Application) : AndroidViewModel(app), BoxLink.Listener {
-    private val prefs = app.getSharedPreferences("niyantra", Context.MODE_PRIVATE)
+    private val lock = Lock(app)
+    private val prefs = lock.prefs
     private val link = BoxLink(app, this)
     private var session: UnlockSession? = null
     private var started = false
+    private var awayWaitStart = 0L
+    private var sentMinutes = -1L
 
     var linkStatus by mutableStateOf("Not connected"); private set
     var ready by mutableStateOf(false); private set
     var paired by mutableStateOf(prefs.getString("secret", null) != null); private set
     var pairing by mutableStateOf(false); private set
-    var locked by mutableStateOf(prefs.getBoolean("locked", false)); private set
+    var locked by mutableStateOf(lock.active); private set
+    var away by mutableStateOf(lock.away); private set
+    var lockLeftMs by mutableStateOf(lock.remainingMs()); private set
     var waiting by mutableStateOf(false); private set
+    var awayWaiting by mutableStateOf(false); private set
     var remainingSec by mutableStateOf(0L); private set
     var signal by mutableStateOf<Int?>(null); private set
     var note by mutableStateOf(""); private set
     var waitSec by mutableStateOf(prefs.getInt("waitSec", 300)); private set
+
+    init { if (locked) newSession() }
 
     /** Called once Bluetooth permission is granted. */
     fun start() {
@@ -34,33 +41,70 @@ class BoxViewModel(app: Application) : AndroidViewModel(app), BoxLink.Listener {
     }
 
     fun startPairing() {
-        if (locked) return // otherwise pairing another box would be a way out
+        if (lock.active) return // otherwise pairing another box would be a way out
         pairing = true
         note = "Hold the PAIR button on the box for 3 seconds"
         link.connect(null)
     }
 
-    fun lock() {
-        if (!paired) return
-        saveLocked(true)
-        newSession()
-        note = "To unlock, press UNLOCK on the box"
-        sendStatus()
+    /** [awayFromBox] is ignored while the box is connected: then the phone is clearly near it. */
+    fun lock(minutes: Int, awayFromBox: Boolean) {
+        if (!paired || minutes !in LOCK_CHOICES) return
+        lock.start(minutes * 60_000L, awayFromBox && !ready)
+        note = if (lock.away) "Away lock" else "To unlock early, press UNLOCK on the box"
+        tick()
     }
 
     fun onBlocked(app: String) {
-        if (locked && !waiting) note = "$app is locked. Go to the box and press UNLOCK"
+        if (lock.active && !waiting && !awayWaiting) note = "$app is locked"
     }
 
     /** Admin setting. Refused while locked, otherwise shortening the wait would be a way out. */
     fun changeWait(seconds: Int) {
-        if (locked || seconds !in WAIT_CHOICES) return
+        if (lock.active || seconds !in WAIT_CHOICES) return
         waitSec = seconds
         prefs.edit().putInt("waitSec", seconds).apply()
     }
 
+    // ---------- ending an away lock without the box ----------
+    fun startAwayWait() {
+        if (!lock.away || awayWaiting) return
+        awayWaitStart = SystemClock.elapsedRealtime()
+        awayWaiting = true
+        note = "Keep Niyantra open while you wait"
+        tick()
+    }
+
+    fun cancelAwayWait() {
+        if (!awayWaiting) return
+        awayWaiting = false
+        if (lock.active) note = "Wait stopped, still locked"
+    }
+
+    fun finishAwayWait() {
+        if (!awayWaiting || !lock.away || awayLeftMs() > 0) return
+        lock.end()
+        tick()
+    }
+
+    private fun awayLeftMs() = (awayWaitStart + waitSec * 1000L - SystemClock.elapsedRealtime()).coerceAtLeast(0)
+
+    /** Runs a few times a second while the app is open, and picks up locks ended by time or by the admin. */
     fun tick() {
-        remainingSec = ((session?.remainingMs() ?: 0) + 999) / 1000
+        val nowLocked = lock.active
+        lockLeftMs = lock.remainingMs()
+        away = lock.away
+        if (nowLocked != locked) {
+            locked = nowLocked
+            awayWaiting = false
+            waiting = false
+            if (nowLocked) newSession() else {
+                session = null
+                note = "Unlocked"
+            }
+            sendStatus()
+        } else if (nowLocked && minutesLeft() != sentMinutes) sendStatus()
+        remainingSec = ((if (awayWaiting) awayLeftMs() else session?.remainingMs() ?: 0) + 999) / 1000
     }
 
     private fun newSession() {
@@ -72,22 +116,18 @@ class BoxViewModel(app: Application) : AndroidViewModel(app), BoxLink.Listener {
         waiting = false
     }
 
-    private fun saveLocked(on: Boolean) {
-        locked = on
-        prefs.edit().putBoolean("locked", on).apply()
-    }
+    private fun minutesLeft() = (lock.remainingMs() + 59_999) / 60_000
 
-    private fun sendStatus() = link.send("STATUS:${if (locked) "Locked" else "Unlocked"},0,0")
+    private fun sendStatus() {
+        sentMinutes = minutesLeft()
+        link.send("STATUS:${if (lock.active) "Locked" else "Unlocked"},$sentMinutes,0")
+    }
 
     private fun refresh() {
         val s = session ?: return
         waiting = s.state == UnlockSession.State.WAITING || s.state == UnlockSession.State.CHALLENGED
-        if (s.note.isNotEmpty()) note = s.note
-        if (s.state == UnlockSession.State.UNLOCKED) {
-            saveLocked(false)
-            session = null
-            sendStatus()
-        }
+        if (s.note.isNotEmpty() && !awayWaiting) note = s.note
+        if (s.state == UnlockSession.State.UNLOCKED) lock.end()
         tick()
     }
 
@@ -107,12 +147,12 @@ class BoxViewModel(app: Application) : AndroidViewModel(app), BoxLink.Listener {
     override fun onSignal(rssi: Int) {
         signal = rssi
         session?.onRssi(rssi)
-        refresh()
+        if (waiting) refresh()
     }
 
     override fun onBoxMessage(msg: String, address: String) {
         if (msg.startsWith("PAIR:")) {
-            if (!pairing) return
+            if (!pairing || lock.active) return
             val (id, secret) = parsePair(msg, address) ?: run { note = "Pairing failed, hold PAIR again"; return }
             prefs.edit().putString("boxId", id).putString("secret", secret).apply()
             paired = true
@@ -131,7 +171,10 @@ class BoxViewModel(app: Application) : AndroidViewModel(app), BoxLink.Listener {
     override fun onCleared() = link.close()
 
     companion object {
-        /** Seconds to wait beside the box. 30 s is for testing and demos only. */
+        /** Seconds to wait before unlocking early. 30 s is for testing and demos only. */
         val WAIT_CHOICES = listOfNotNull(30.takeIf { BuildConfig.DEBUG }, 60, 120, 300, 600, 900, 1800)
+
+        /** Lock lengths in minutes. 2 minutes is for testing and demos only. */
+        val LOCK_CHOICES = listOfNotNull(2.takeIf { BuildConfig.DEBUG }, 30, 60, 120, 180, 480)
     }
 }

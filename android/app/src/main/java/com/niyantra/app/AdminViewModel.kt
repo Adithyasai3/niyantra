@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 class AdminViewModel(app: Application) : AndroidViewModel(app) {
     private val list = BlockList(app)
     private val prefs = list.prefs
+    private val lock = Lock(app)
 
     var hasPin by mutableStateOf(prefs.contains(PIN)); private set
     var signedIn by mutableStateOf(false); private set
@@ -22,7 +23,7 @@ class AdminViewModel(app: Application) : AndroidViewModel(app) {
     var shorts by mutableStateOf(list.shorts); private set
     var choices by mutableStateOf<List<AppEntry>>(emptyList()); private set
 
-    private val locked get() = prefs.getBoolean("locked", false)
+    private val locked get() = lock.active
 
     /** First time, or changing the PIN while signed in. */
     fun setPin(pin: String, repeat: String, done: () -> Unit) {
@@ -72,6 +73,9 @@ class AdminViewModel(app: Application) : AndroidViewModel(app) {
         blocked = if (on) blocked + packageName else blocked - packageName
         list.apps = blocked
     }
+
+    /** For emergencies: works during a lock and without the box. */
+    fun unlockPhone() { if (signedIn) lock.end() }
 
     fun blockShorts(on: Boolean) {
         if (!signedIn || locked) return
