@@ -30,6 +30,8 @@ private val colors = darkColorScheme(
 
 class MainActivity : ComponentActivity() {
     private val model: BoxViewModel by viewModels()
+    private val admin: AdminViewModel by viewModels()
+    private var showAdmin by mutableStateOf(false)
     private var allowed by mutableStateOf(false)
 
     private val permissions =
@@ -49,20 +51,26 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = colors) {
                 Surface(Modifier.fillMaxSize()) { 
-                    Screen(model, allowed, BlockerService.running, { ask.launch(permissions) }) {
-                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    }
+                    if (showAdmin) AdminScreen(admin, model) { showAdmin = false }
+                    else Screen(
+                        model, allowed, BlockerService.running, { ask.launch(permissions) },
+                        { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, { showAdmin = true },
+                    )
                 }
             }
         }
     }
+
+    override fun onStop() { super.onStop(); admin.signOut() }
 
     override fun onResume() { super.onResume(); check() }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); showBlocked(intent) }
 
     private fun showBlocked(intent: Intent) {
-        intent.getStringExtra(BLOCKED_APP)?.let(model::onBlocked)
+        val app = intent.getStringExtra(BLOCKED_APP) ?: return
+        showAdmin = false
+        model.onBlocked(app)
     }
 
     companion object { const val BLOCKED_APP = "blockedApp" }
@@ -71,6 +79,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Screen(
     m: BoxViewModel, allowed: Boolean, blocking: Boolean, askPermission: () -> Unit, openAccessibility: () -> Unit,
+    openAdmin: () -> Unit,
 ) {
     LaunchedEffect(Unit) { while (true) { m.tick(); delay(250) } }
     Column(
@@ -97,36 +106,19 @@ private fun Screen(
         Info("Box", m.linkStatus)
         Info("Paired", if (m.paired) "Yes" else "No")
         m.signal?.let { Info("Signal", "$it dBm, ${if (it >= UnlockSession.MIN_RSSI) "beside the box" else "too far"}") }
-        Info("Blocking", if (blocking) "Instagram and YouTube Shorts" else "Off")
+        Info("Blocking", if (blocking) "On" else "Off")
         if (!blocking) {
             Text(
-                "Turn on \"Niyantra blocking\" in Accessibility. It lets Niyantra see when Instagram or Shorts " +
-                    "is open so it can close them. It only looks at Instagram and YouTube, and nothing leaves your phone.",
+                "Turn on \"Niyantra blocking\" in Accessibility. It lets Niyantra see when a blocked app " +
+                    "is open so it can close it. It only looks at the apps chosen in Admin, and nothing leaves your phone.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Button(openAccessibility, Modifier.fillMaxWidth()) { Text("Open Accessibility settings") }
         }
         HorizontalDivider()
         if (m.paired) Button(m::lock, Modifier.fillMaxWidth(), enabled = !m.locked) { Text("Lock now") }
-        OutlinedButton(m::startPairing, Modifier.fillMaxWidth(), enabled = !m.locked) {
-            Text(if (m.paired) "Pair a different box" else "Pair with box")
-        }
-        HorizontalDivider()
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Admin settings", style = MaterialTheme.typography.titleMedium)
-            Text(
-                if (m.locked) "Unlock with the box to change these." else "How long to wait beside the box to unlock",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BoxViewModel.WAIT_CHOICES.forEach { sec ->
-                    FilterChip(
-                        selected = m.waitSec == sec, onClick = { m.changeWait(sec) }, enabled = !m.locked,
-                        label = { Text(if (sec < 60) "$sec s (test)" else "${sec / 60} min") },
-                    )
-                }
-            }
-        }
+        else OutlinedButton(m::startPairing, Modifier.fillMaxWidth()) { Text("Pair with box") }
+        OutlinedButton(openAdmin, Modifier.fillMaxWidth()) { Text("Admin") }
     }
 }
 

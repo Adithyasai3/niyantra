@@ -1,4 +1,4 @@
 <resources>
     <string name="blocker_name">Niyantra blocking</string>
-    <string name="blocker_desc">While your phone is locked by Niyantra, this closes Instagram and YouTube Shorts. It only looks at those two apps, and nothing it sees is saved or leaves your phone.</string>
+    <string name="blocker_desc">While your phone is locked by Niyantra, this closes the apps your admin chose. It only looks at those apps, and nothing it sees is saved or leaves your phone.</string>
 </resources>
